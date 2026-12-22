@@ -130,7 +130,7 @@ import {
 import {
   VOTE_VALUES, MOTION_OUTCOMES, outcomeLabel, isAdult,
   isBoard as _isBoard, isAdopted, canEditMeeting as _canEdit, canShareMeeting,
-  tally, myVote, votesForMotion, suggestedOutcome, searchableFields, failureLine, unchangedLine,
+  tally, myVote, votesForMotion, suggestedOutcome, searchableFields, failureLine, unchangedLine, makeRowReader,
 } from "./logic.js";
 import { createShareUi, createOverlayView } from "/hub-share-ui.js";
 
@@ -190,6 +190,9 @@ function canEdit(meeting) { return _canEdit(meeting, ME, groups, settings.board_
 function meetingById(id) { return meetings.find(m => m.id === id) ?? null; }
 function motionsFor(meetingId) { return motions.filter(m => m.meeting_id === meetingId).sort((a, b) => a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at)); }
 
+// Writes this page has had answered. A load that saw the count move starts over:
+// its rows may have been read before that write.
+let writes = 0;
 async function db(sql, params = []) {
   if (!DB) return { rows: [] };
   const res = await fetch(DB, {
@@ -197,6 +200,7 @@ async function db(sql, params = []) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ sql, params }),
   });
+  if (!/^\s*SELECT/i.test(sql)) writes++;
   const json = await res.json().catch(() => null);
   if (!res.ok || !json || typeof json !== "object" || json.error) throw Object.assign(new Error(json?.error || "Couldn’t reach the hub. Try again."), { status: res.ok ? undefined : res.status, code: json?.code });
   return json;
@@ -272,18 +276,31 @@ async function loadSettings() {
   for (const r of rows) if (r.key === "board_group_id") settings.board_group_id = r.value || null;
 }
 
+// Every motion and vote the caller may read: a tally short of a vote is wrong
+// minutes, and a member's own vote left out is offered to be cast again.
+const readMotions = makeRowReader(
+  async () => (await db(`SELECT * FROM app_board_minutes__motions ORDER BY sort_order ASC`)).rows,
+  async (after, limit) => (await db(`SELECT * FROM app_board_minutes__motions WHERE id > ? ORDER BY id LIMIT ?`, [after, limit])).rows,
+);
+const readVotes = makeRowReader(
+  async () => (await db(`SELECT * FROM app_board_minutes__votes`)).rows,
+  async (after, limit) => (await db(`SELECT * FROM app_board_minutes__votes WHERE id > ? ORDER BY id LIMIT ?`, [after, limit])).rows,
+);
+
 async function loadData() {
   if (!DB) { seedDemo(); return; }
   // Row policies scope `meetings` (drafts board-only, adopted everyone) and the
   // inherited motions/votes accordingly.
+  const startedAt = writes;
   const [meetingRows, motionRows, voteRows] = await Promise.all([
     db(`SELECT * FROM app_board_minutes__meetings ORDER BY meeting_date DESC LIMIT 300`),
-    db(`SELECT * FROM app_board_minutes__motions ORDER BY sort_order ASC LIMIT 1000`),
-    db(`SELECT * FROM app_board_minutes__votes LIMIT 3000`),
+    readMotions(),
+    readVotes(),
   ]);
+  if (writes !== startedAt) return loadData();
   meetings = meetingRows.rows;
-  motions = motionRows.rows;
-  votes = voteRows.rows;
+  motions = motionRows;
+  votes = voteRows;
 }
 
 function seedDemo() {
@@ -467,7 +484,7 @@ async function addMotion(meetingId, text, movedBy) {
         [motion.id, motion.meeting_id, motion.text, motion.moved_by, motion.sort_order, motion.recorded_by, motion.created_at, motion.updated_at]
       );
     }
-    motions = [...motions, motion];
+    motions = [...motions.filter(m => m.id !== motion.id), motion]; // a refresh may have read it already
     closeDialog(dlg);
     showNotice("Motion added.");
   } catch (e) { showFormError(failText(e, { action: "add the motion", thing: "motion" }), dlg); }
@@ -532,7 +549,8 @@ async function castVote(motionId, value) {
           [vote.id, vote.meeting_id, vote.motion_id, vote.voter_id, vote.vote, vote.created_at, vote.updated_at]
         );
       }
-      votes = [...votes, vote];
+      // A refresh may have read it already, before its own answer came back.
+      votes = [...votes.filter(v => v.id !== vote.id), vote];
     }
     render();
   } catch (e) { showError(failText(e, { action: "record your vote", thing: "vote" })); }

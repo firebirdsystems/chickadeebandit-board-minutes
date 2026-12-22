@@ -125,6 +125,69 @@
           "selector": "[data-testid=\"meeting-card\"][data-meeting-id=\"ui-draft\"]"
         }
       ]
+    },
+    {
+      "name": "a motion's tally counts every vote when the minutes hold more votes than one read returns",
+      "expectsOversizedRead": true,
+      "members": {
+        "viewer": "adult"
+      },
+      "steps": [
+        {
+          "action": "seedRaw",
+          "sql": "INSERT INTO app_board_minutes__meetings (id, title, meeting_date, status, created_by, created_at, updated_at) VALUES ('old', 'Old meeting', '2020-01-01', 'adopted', ?, ?, ?), ('new', 'Latest meeting', '2026-01-12', 'adopted', ?, ?, ?)",
+          "params": [
+            "{{viewer}}",
+            "2026-01-01T00:00:00Z",
+            "2026-01-01T00:00:00Z",
+            "{{viewer}}",
+            "2026-01-01T00:00:00Z",
+            "2026-01-01T00:00:00Z"
+          ]
+        },
+        {
+          "action": "seedRaw",
+          "sql": "INSERT INTO app_board_minutes__motions (id, meeting_id, text, sort_order, recorded_by, created_at, updated_at) VALUES ('mo-old', 'old', 'Old motion', 0, ?, ?, ?), ('mo-new', 'new', 'Paint the fence', 5, ?, ?, ?)",
+          "params": [
+            "{{viewer}}",
+            "2026-01-01T00:00:00Z",
+            "2026-01-01T00:00:00Z",
+            "{{viewer}}",
+            "2026-01-01T00:00:00Z",
+            "2026-01-01T00:00:00Z"
+          ]
+        },
+        {
+          "action": "seedRaw",
+          "sql": "INSERT INTO app_board_minutes__votes (id, meeting_id, motion_id, voter_id, vote, created_at, updated_at) SELECT 'a-' || a.value || '-' || b.value, 'old', 'mo-old', 'v-' || a.value || '-' || b.value, 'nay', ?, ? FROM json_each(?) AS a, json_each(?) AS b",
+          "params": [
+            "2026-01-01T00:00:00Z",
+            "2026-01-01T00:00:00Z",
+            "[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51]",
+            "[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99]"
+          ]
+        },
+        {
+          "action": "seedRaw",
+          "sql": "INSERT INTO app_board_minutes__votes (id, meeting_id, motion_id, voter_id, vote, created_at, updated_at) SELECT 'z-' || value, 'new', 'mo-new', 'v-' || value, 'yea', ?, ? FROM json_each(?)",
+          "params": [
+            "2026-01-01T00:00:00Z",
+            "2026-01-01T00:00:00Z",
+            "[0,1,2,3,4,5,6]"
+          ]
+        },
+        {
+          "action": "open"
+        },
+        {
+          "action": "click",
+          "selector": "[data-testid=\"meeting-card\"][data-meeting-id=\"new\"]"
+        },
+        {
+          "action": "expectText",
+          "text": "Tally: 7 yea / 0 nay"
+        }
+      ]
     }
   ]
 }
